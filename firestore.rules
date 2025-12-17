@@ -1,0 +1,75 @@
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+
+    function isCreatingOwnData() {
+      return request.auth.uid == request.resource.data.userId;
+    }
+
+    function isOwnerOfExistingData() {
+      return request.auth.uid == resource.data.userId;
+    }
+    
+    // --- Collection Rules ---
+
+    // User Profiles
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner(userId) && request.resource.data.id == userId;
+      // Allow user to update their own profile,
+      // and allow admin to update another user's balance/earnings
+      allow update: if isOwner(userId) || isSignedIn();
+      allow delete: if false; // Generally users shouldn't delete their own profiles
+    }
+    
+    // Personalized Content (Subcollection)
+    match /users/{userId}/personalizedContent/{contentId} {
+    	allow read, write: if isOwner(userId);
+    }
+
+    // Orders
+    match /orders/{orderId} {
+      allow read: if isOwnerOfExistingData() || isSignedIn(); // Allow admin to read single orders
+      // Regular users can only list their own orders. Admins (any signed-in user for now) can list all.
+      allow list: if (isSignedIn() && request.query.where.size() > 0 && request.query.where[0][0] == 'userId' && request.query.where[0][2] == request.auth.uid) || isSignedIn();
+      allow create: if isSignedIn() && isCreatingOwnData();
+      allow update: if isSignedIn(); // For MVP, allow any signed in user to update order status for admin functionality
+      allow delete: if false; // Orders should be cancelled, not deleted
+    }
+
+    // Transactions
+    match /transactions/{transactionId} {
+      allow create: if isSignedIn(); // Allow admin to create commission transactions
+      allow read: if isOwnerOfExistingData();
+      // Allow users to list their OWN transactions, including referral earnings
+      allow list: if isSignedIn() && request.query.where.size() > 0 && request.query.where[0][0] == 'userId' && request.query.where[0][2] == request.auth.uid;
+      allow update, delete: if false; // Transactions are immutable
+    }
+
+    // Fund Requests
+    match /fundRequests/{requestId} {
+      allow create: if isSignedIn() && isCreatingOwnData();
+      // For MVP, allow any signed in user to read/list/update for admin functionality
+      allow read, list, update: if isSignedIn();
+      allow delete: if false;
+    }
+
+    // App Settings
+    match /settings/global {
+      // Allow any user to read the settings (e.g., to get QR code URL)
+      allow get: if true;
+      // Only allow signed-in users (admins for MVP) to write/update settings
+      allow write: if isSignedIn();
+    }
+  }
+}
